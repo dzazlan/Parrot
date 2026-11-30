@@ -26,8 +26,56 @@ function grad() {
   return GRAD;
 }
 const toon = c => new THREE.MeshToonMaterial({ color: c, gradientMap: grad() });
-const M = {}; // shared materials per colour part
+const M = {}; // shared cartoon materials per colour part
+const RM = {}; // shared realistic materials per colour part
 for (const k of ['body', 'face', 'wing1', 'wing2', 'wing3', 'tail', 'tip', 'beak']) M[k] = toon('#ffffff');
+
+// soft scalloped feather pattern (white, tinted by the material colour)
+let FEATHER = null;
+function featherTex() {
+  if (FEATHER) return FEATHER;
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#e4e4e4'; x.fillRect(0, 0, 256, 256);
+  const rows = 6, cols = 5, w = 256 / cols, hgt = 256 / rows;
+  for (let r = -1; r <= rows; r++) {
+    for (let k = -1; k <= cols; k++) {
+      const cx = k * w + (r % 2 ? w / 2 : 0) + (Math.random() - 0.5) * 4, cy = r * hgt;
+      const gr = x.createLinearGradient(cx, cy, cx, cy + hgt * 1.3);
+      gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.75, '#f3f3f3'); gr.addColorStop(1, '#d6d6d6');
+      x.fillStyle = gr;
+      x.beginPath(); x.ellipse(cx, cy + hgt * 0.35, w * 0.6, hgt * 1.0, 0, 0, Math.PI); x.fill();
+    }
+  }
+  // soften
+  const c2 = document.createElement('canvas'); c2.width = c2.height = 256;
+  const x2 = c2.getContext('2d');
+  x2.filter = 'blur(2px)';
+  x2.drawImage(c, 0, 0);
+  FEATHER = new THREE.CanvasTexture(x2.filter === 'blur(2px)' ? c2 : c);
+  FEATHER.colorSpace = THREE.SRGBColorSpace;
+  FEATHER.wrapS = FEATHER.wrapT = THREE.RepeatWrapping;
+  FEATHER.repeat.set(4, 3);
+  FEATHER.anisotropy = 4;
+  return FEATHER;
+}
+function realFor(mesh) {
+  const k = mesh.userData.mk;
+  if (k) {
+    if (!RM[k]) {
+      const col = M[k].color.clone();
+      if (k === 'beak') RM[k] = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.05 });
+      else if (k === 'body' || k === 'face') RM[k] = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.8, sheen: 0.55, sheenRoughness: 0.5, sheenColor: col.clone().lerp(new THREE.Color('#ffffff'), 0.35) });
+      else RM[k] = new THREE.MeshPhysicalMaterial({ color: col, map: featherTex(), bumpMap: featherTex(), bumpScale: 0.5, roughness: 0.7, sheen: 0.4, sheenRoughness: 0.5, sheenColor: col.clone().lerp(new THREE.Color('#ffffff'), 0.4) });
+    }
+    return RM[k];
+  }
+  if (!mesh.userData.realMat) {
+    const src = mesh.userData.toonMat;
+    mesh.userData.realMat = new THREE.MeshStandardMaterial({ color: src.color.clone(), roughness: 0.6, transparent: src.transparent, opacity: src.opacity });
+  }
+  return mesh.userData.realMat;
+}
 const OUTLINE = new THREE.MeshBasicMaterial({ color: COL.outline, side: THREE.BackSide });
 
 // ellipsoid mesh with an optional cartoon outline
@@ -35,6 +83,7 @@ function blob(r, color, { s = [1, 1, 1], p = [0, 0, 0], rot = [0, 0, 0], outline
   const g = new THREE.Group();
   const geo = new THREE.SphereGeometry(r, seg, Math.round(seg * 0.7));
   const m = new THREE.Mesh(geo, M[color] || toon(color));
+  if (M[color]) m.userData.mk = color;
   g.add(m);
   if (outline) {
     const o = new THREE.Mesh(geo, OUTLINE);
@@ -48,7 +97,7 @@ function blob(r, color, { s = [1, 1, 1], p = [0, 0, 0], rot = [0, 0, 0], outline
 function cone(r, h, color, { p = [0, 0, 0], rot = [0, 0, 0], outline = 0.05 } = {}) {
   const g = new THREE.Group();
   const geo = new THREE.ConeGeometry(r, h, 20);
-  g.add(new THREE.Mesh(geo, M[color] || toon(color)));
+  { const cm = new THREE.Mesh(geo, M[color] || toon(color)); if (M[color]) cm.userData.mk = color; g.add(cm); }
   if (outline) { const o = new THREE.Mesh(geo, OUTLINE); o.scale.setScalar(1 + outline / r); o.userData.outline = true; g.add(o); }
   g.position.set(...p); g.rotation.set(...rot);
   return g;
@@ -69,6 +118,7 @@ export class CartoonParrot {
     root.add(this.bodyPivot);
     const bp = this.bodyPivot;
     const body = blob(2.2, 'body', { s: [1, 1.1, 0.95], p: [0, 1.7, -0.1], outline: 0.08 });
+    this.bodyBlob = body;
     const belly = blob(1.45, 'face', { s: [0.95, 0.85, 0.5], p: [0, 1.75, 1.05], outline: 0 });
     bp.add(body, belly);
 
@@ -142,6 +192,21 @@ export class CartoonParrot {
       blush.scale.set(1, 0.55, 0.3);
       blush.position.set(sx * 1.3, -0.45, 1.5); blush.rotation.y = sx * 0.75;
       hd.add(blush);
+      (this.blushes = this.blushes || []).push(blush);
+      // realistic eye: dark brown eye inside a bare white ring (like a real sun conure)
+      const re = new THREE.Group();
+      const ring = new THREE.Mesh(new THREE.SphereGeometry(0.46, 24, 16), new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.7 }));
+      ring.scale.z = 0.45;
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.29, 24, 16), new THREE.MeshStandardMaterial({ color: '#2b1a10', roughness: 0.15, metalness: 0.1 }));
+      iris.position.z = 0.12; iris.scale.z = 0.7;
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), shine); glint.position.set(0.09, 0.1, 0.33);
+      const glint2 = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), shine); glint2.position.set(-0.08, -0.08, 0.33);
+      re.add(ring, iris, glint, glint2);
+      re.position.set(sx * 1.28, 0.5, 1.52);
+      re.rotation.y = sx * 0.72;
+      re.visible = false;
+      hd.add(re);
+      (this.realEyes = this.realEyes || []).push(re);
     }
     // small dark hooked beak
     const beak = new THREE.Group();
@@ -191,9 +256,35 @@ export class CartoonParrot {
     this.idle = { yaw: 18, pitch: 0, tilt: 0, next: 1 };
     this.blinkT = 2; this.eyeOpen = 1;
     this.accessory = null;
+    this.style = 'cartoon';
   }
 
-  setColors(c) { for (const k in M) if (c[k]) M[k].color.set(c[k]); }
+  setColors(c) { for (const k in M) if (c[k]) { M[k].color.set(c[k]); if (RM[k]) { RM[k].color.set(c[k]); if (RM[k].sheenColor) RM[k].sheenColor.set(c[k]).lerp(new THREE.Color('#ffffff'), 0.35); } } }
+
+  // 'cartoon' = big head, big eyes, outlines; 'real' = real sun-conure shape, feathers, small eyes
+  setStyle(style) {
+    const real = style === 'real';
+    this.style = real ? 'real' : 'cartoon';
+    this.rig.traverse(o => {
+      if (!o.isMesh || o.userData.part) return;
+      if (o.userData.outline) { o.visible = !real; return; }
+      if (this.realEyes.includes(o.parent) || this.blushes.includes(o) || this.eyes.includes(o.parent)) return;
+      if (!o.material || !(o.material.isMeshToonMaterial || o.userData.toonMat)) return;
+      if (!o.userData.toonMat) o.userData.toonMat = o.material;
+      o.material = real ? realFor(o) : o.userData.toonMat;
+    });
+    for (const e of this.eyes) e.visible = !real;
+    for (const e of this.realEyes) e.visible = real;
+    for (const b of this.blushes) b.visible = !real;
+    this.crestStyleHidden = real;
+    this.crest.visible = !real && !(this.accessory && this.accessory.userData.hidesCrest);
+    this.head.scale.setScalar(real ? 0.8 : 1);
+    this.head.position.set(0, real ? 1.2 : 1.55, real ? 0.55 : 0.35);
+    this.bodyBlob.scale.set(real ? 0.92 : 1, real ? 1.22 : 1.1, real ? 1.02 : 0.95);
+    this.tail.scale.set(1, 1, real ? 1.7 : 1);
+    this.tail.rotation.x = real ? 0.72 : 0.6;
+    for (const w of this.wings) { const inner = w.children[0]; inner.scale.set(real ? 0.85 : 1, real ? 1.2 : 1, real ? 1.15 : 1); }
+  }
 
   play(name, dur) { this.timers[name] = dur; this.durs[name] = dur; }
   busy() { return Object.values(this.timers).some(v => v > 0); }
@@ -291,6 +382,7 @@ export class CartoonParrot {
     }
     this.tail.rotation.y = Math.sin(t * 1.7) * 0.06 + p.sway * D * 0.6;
     for (const e of this.eyes) { e.scale.y = this.eyeOpen; const show = this.eyeOpen > 0.3; for (let i = 2; i < e.children.length; i++) e.children[i].visible = show; }
+    if (this.realEyes) for (const e of this.realEyes) { e.scale.y = Math.max(0.12, this.eyeOpen); const show = this.eyeOpen > 0.3; for (let i = 1; i < e.children.length; i++) e.children[i].visible = show; }
     this.obj.position.set(this.base.x, this.base.y + p.lift - 1.7 * p.flip, this.base.z);
     this.obj.rotation.set(0, this.facing, p.flip * Math.PI);
   }
@@ -523,7 +615,7 @@ export class CartoonParrot {
 
   setAccessory(mesh) {
     if (this.accessory) { this.accessory.parent.remove(this.accessory); this.accessory = null; }
-    this.crest.visible = !(mesh && mesh.userData.hidesCrest);
+    this.crest.visible = !this.crestStyleHidden && !(mesh && mesh.userData.hidesCrest);
     if (!mesh) return;
     this.head.add(mesh);
     this.accessory = mesh;

@@ -107,6 +107,7 @@ else { const btn = $('#playbtn'); btn.classList.remove('hidden'); btn.onclick = 
 function currentColors() { return Object.assign({}, PALETTES[S.palette] || PALETTES.sunny, S.custom || {}); }
 function applyLooks() {
   world.setTheme(S.theme);
+  parrot.setStyle(S.look);
   parrot.setColors(currentColors());
   parrot.setAccessory(makeHat(S.hat));
 }
@@ -679,6 +680,7 @@ function openSettings() {
     };
     body.append(
       mk('🗣️ Parrot voice', S.voice, () => { S.voice = !S.voice; setVoice(S.voice); save(); }),
+      mk('🦜 Realistic bird (off = cartoon)', S.look === 'real', () => { S.look = S.look === 'real' ? 'cartoon' : 'real'; applyLooks(); save(); parrot.play('flap', 1.2); }),
       mk('🔊 Sound effects', S.sound, () => { S.sound = !S.sound; setSound(S.sound); save(); }),
       mk('👂 Always listening (microphone)', ears.on, () => { toggleEars(); }),
     );
@@ -856,6 +858,8 @@ function runTest() {
   const q = params.get('test');
   window.T = { parrot, S, world, openFeed, openTalk, openGames, openMissions, openShop, openSettings, startMini, speak, startBath, toggleSleep, makeHat, showWelcome, closeSheet };
   if (q === 'hat') { parrot.setAccessory(makeHat(params.get('hat'))); }
+  if (params.get('look')) { S.look = params.get('look'); applyLooks(); }
+  if (params.has('still')) parrot.auto = false;
   if (params.has('zoom')) { document.body.classList.add('ar'); const zv = params.get('zoom') === 'side' ? [19, 7, 6] : [7, 8.5, 19]; camera.position.set(...zv); camera.lookAt(0, 6, 5); camera.updateProjectionMatrix(); window.removeEventListener('resize', resize); }
   if (q === 'sleep') { S.energy = 40; toggleSleep(); }
   if (q === 'theme') world.setTheme(params.get('theme'));

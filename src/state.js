@@ -8,7 +8,7 @@ const DEFAULT = {
   asleep: false,
   words: [], heard: {},
   owned: ['none', 'island'],
-  hat: 'none', theme: 'island', palette: 'sunny', custom: null,
+  hat: 'none', theme: 'island', palette: 'sunny', custom: null, look: 'real',
   born: Date.now(), last: Date.now(),
   missions: { day: '', list: [], bonus: false },
   streak: 0, lastDone: '',
