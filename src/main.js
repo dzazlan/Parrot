@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { USDZExporter } from 'three/examples/jsm/exporters/USDZExporter.js';
 import { sfx, setSound, unlockAudio, parrotVoice } from './audio.js';
 import { Ears } from './ears.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { say, setVoice, micSupported, listen } from './speech.js';
 import { S, STATS, tick, save, add, mood, addXp, xpNeeded, ageDays, emit, ensureMissions, POOL, resetAll } from './state.js';
 import { mimic, tidy, noise, NOISE } from './brain.js';
@@ -23,6 +24,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
+{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.18; }
 const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 1000);
 const world = new World(scene);
 const target = new THREE.Vector3(0, 3.0, 1.5);
@@ -860,6 +862,7 @@ function runTest() {
   if (q === 'hat') { parrot.setAccessory(makeHat(params.get('hat'))); }
   if (params.get('look')) { S.look = params.get('look'); applyLooks(); }
   if (params.has('still')) parrot.auto = false;
+  if (params.get('hat2')) parrot.setAccessory(makeHat(params.get('hat2')));
   if (params.has('zoom')) { document.body.classList.add('ar'); const zv = params.get('zoom') === 'side' ? [19, 7, 6] : [7, 8.5, 19]; camera.position.set(...zv); camera.lookAt(0, 6, 5); camera.updateProjectionMatrix(); window.removeEventListener('resize', resize); }
   if (q === 'sleep') { S.energy = 40; toggleSleep(); }
   if (q === 'theme') world.setTheme(params.get('theme'));

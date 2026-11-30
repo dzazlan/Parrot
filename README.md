@@ -1,6 +1,6 @@
 # 🦜 My Parrot Pal
 
-A virtual pet sun conure for kids. It has a realistic-but-friendly look, and a setting switches it to a cartoon style. It runs in the browser on iPad, iPhone, Android and computers, and is hosted free on GitHub Pages.
+A virtual pet sun conure for kids. It has a realistic, feathered look, and a setting switches it to a cartoon style. It runs in the browser on iPad, iPhone, Android and computers, and is hosted free on GitHub Pages.
 
 ## What your parrot can do
 - **Care:** feed it (mango is its favourite), give it a bubble bath, put it to bed, tickle it and give it head scratches. It has four needs: Food, Fun, Energy and Clean. They slowly go down over time, but it never gets too sad.
@@ -35,7 +35,8 @@ npm run build
 
 | File | What it does |
 |---|---|
-| `src/cartoon.js` | The 3D parrot (realistic and cartoon looks), its colours, animations and daily activities |
+| `src/cartoon.js` | The parrot rig: cartoon look, animations, daily activities |
+| `src/realbird.js` | The realistic feathered sun conure (layered feathers, eye-rings, hooked beak) |
 | `src/main.js` | Game logic, buttons, feeding, talking, bath, sleep, shop, AR |
 | `src/brain.js` | What the parrot says (jokes, facts, songs, replies) |
 | `src/games.js` | The four mini-games |

@@ -1,5 +1,6 @@
 // A soft, friendly cartoon macaw built from smooth shapes, with procedural animation.
 import * as THREE from 'three';
+import { buildRealBird } from './realbird.js';
 
 const D = Math.PI / 180;
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -257,14 +258,65 @@ export class CartoonParrot {
     this.blinkT = 2; this.eyeOpen = 1;
     this.accessory = null;
     this.style = 'cartoon';
+    this.primNodes = [
+      ...this.bodyPivot.children.filter(o => o !== this.headPivot && o !== this.bodyHit),
+      ...this.head.children.filter(o => o !== this.headHit),
+      ...this.rig.children.filter(o => o !== this.bodyPivot),
+    ];
+    this.feathered = null;
   }
 
-  setColors(c) { for (const k in M) if (c[k]) { M[k].color.set(c[k]); if (RM[k]) { RM[k].color.set(c[k]); if (RM[k].sheenColor) RM[k].sheenColor.set(c[k]).lerp(new THREE.Color('#ffffff'), 0.35); } } }
+  // ---------- feathered realistic bird (built from realbird.js and fitted to this rig) ----------
+  buildFeathered(colors) {
+    this.clearFeathered();
+    const S = 3.2;
+    const fb = buildRealBird(colors);
+    // body: maps the model's feet (0, 0.175, 0.08) onto this rig's perch grip
+    const bodyWrap = new THREE.Group();
+    bodyWrap.scale.setScalar(S);
+    bodyWrap.position.set(0, -1.71, 0.144);
+    bodyWrap.add(fb.bodyG);
+    this.bodyPivot.add(bodyWrap);
+    const headWrap = new THREE.Group();
+    fb.headG.position.set(0, 0, 0);
+    headWrap.scale.setScalar(S);
+    headWrap.position.copy(fb.headCenter).multiplyScalar(-S);
+    headWrap.add(fb.headG);
+    this.head.add(headWrap);
+    const feetWrap = new THREE.Group();
+    feetWrap.scale.setScalar(S);
+    feetWrap.position.set(0, -1.11, 2.344);
+    feetWrap.add(fb.feetG);
+    this.rig.add(feetWrap);
+    this.feathered = { fb, wraps: [bodyWrap, headWrap, feetWrap] };
+  }
+  clearFeathered() {
+    if (!this.feathered) return;
+    for (const w of this.feathered.wraps) {
+      w.parent.remove(w);
+      w.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+    }
+    this.feathered = null;
+  }
+  showFeathered(on) {
+    for (const n of this.primNodes) n.visible = !on;
+    if (this.feathered) for (const w of this.feathered.wraps) w.visible = on;
+    if (on) { this.head.scale.setScalar(1); this.head.position.set(0, 1.3, 0.53); }
+  }
+
+  setColors(c) {
+    this.colors = Object.assign({}, c);
+    if (this.style === 'real') {
+      clearTimeout(this._rb);
+      const go = () => { this.buildFeathered(this.colors); this.showFeathered(true); };
+      if (!this.feathered) go(); else this._rb = setTimeout(go, 250);
+    } for (const k in M) if (c[k]) { M[k].color.set(c[k]); if (RM[k]) { RM[k].color.set(c[k]); if (RM[k].sheenColor) RM[k].sheenColor.set(c[k]).lerp(new THREE.Color('#ffffff'), 0.35); } } }
 
   // 'cartoon' = big head, big eyes, outlines; 'real' = real sun-conure shape, feathers, small eyes
   setStyle(style) {
     const real = style === 'real';
     this.style = real ? 'real' : 'cartoon';
+    if (!real) this.showFeathered(false);
     this.rig.traverse(o => {
       if (!o.isMesh || o.userData.part) return;
       if (o.userData.outline) { o.visible = !real; return; }
@@ -284,6 +336,9 @@ export class CartoonParrot {
     this.tail.scale.set(1, 1, real ? 1.7 : 1);
     this.tail.rotation.x = real ? 0.72 : 0.6;
     for (const w of this.wings) { const inner = w.children[0]; inner.scale.set(real ? 0.85 : 1, real ? 1.2 : 1, real ? 1.15 : 1); }
+    if (real && this.colors && !this.feathered) this.buildFeathered(this.colors);
+    if (real) this.showFeathered(true);
+    if (this.accessory) this.setAccessory(this.accessory);
   }
 
   play(name, dur) { this.timers[name] = dur; this.durs[name] = dur; }
@@ -381,6 +436,13 @@ export class CartoonParrot {
       w.children[0].rotation.x = lerp(0.1, 0.45, p.fold);
     }
     this.tail.rotation.y = Math.sin(t * 1.7) * 0.06 + p.sway * D * 0.6;
+    if (this.feathered && this.style === 'real') {
+      const fb = this.feathered.fb;
+      for (const w of fb.wings) { const sd = w.userData.side; w.rotation.set(0, 0, sd * ((1 - p.fold) * 70 + p.flap + (sd > 0 ? p.wingR : p.wingL)) * D); }
+      fb.tailG.rotation.y = Math.sin(t * 1.7) * 0.06 + p.sway * D * 0.6;
+      fb.jaw.rotation.x = p.jaw * D * 0.8;
+      for (const l of fb.lids) l.scale.y = Math.max(0.001, 1 - this.eyeOpen);
+    }
     for (const e of this.eyes) { e.scale.y = this.eyeOpen; const show = this.eyeOpen > 0.3; for (let i = 2; i < e.children.length; i++) e.children[i].visible = show; }
     if (this.realEyes) for (const e of this.realEyes) { e.scale.y = Math.max(0.12, this.eyeOpen); const show = this.eyeOpen > 0.3; for (let i = 1; i < e.children.length; i++) e.children[i].visible = show; }
     this.obj.position.set(this.base.x, this.base.y + p.lift - 1.7 * p.flip, this.base.z);
@@ -617,12 +679,24 @@ export class CartoonParrot {
     if (this.accessory) { this.accessory.parent.remove(this.accessory); this.accessory = null; }
     this.crest.visible = !this.crestStyleHidden && !(mesh && mesh.userData.hidesCrest);
     if (!mesh) return;
+    if (!mesh.userData.base) mesh.userData.base = { p: mesh.position.clone(), s: mesh.scale.clone() };
+    const k = this.style === 'real' ? 0.72 : 1;
+    mesh.position.copy(mesh.userData.base.p).multiplyScalar(k);
+    mesh.scale.copy(mesh.userData.base.s).multiplyScalar(k);
     this.head.add(mesh);
     this.accessory = mesh;
   }
 
   // A still, real-size copy for AR viewers (meters, feet on the ground)
   exportModel() {
+    const wasFeathered = this.style === 'real' && this.feathered;
+    if (wasFeathered) {
+      this.showFeathered(false);
+      for (const e of this.eyes) e.visible = false;
+      for (const b of this.blushes) b.visible = false;
+      this.crest.visible = false;
+      this.head.scale.setScalar(0.8); this.head.position.set(0, 1.2, 0.55);
+    }
     const saveLift = this.obj.position.y, saveRot = this.obj.rotation.clone();
     this.obj.position.y = 0; this.obj.rotation.set(0, 0, 0);
     this.obj.updateMatrixWorld(true);
@@ -647,6 +721,7 @@ export class CartoonParrot {
       geo.computeBoundingBox(); box.union(geo.boundingBox);
     });
     this.obj.position.y = saveLift; this.obj.rotation.copy(saveRot);
+    if (wasFeathered) this.showFeathered(true);
     const S = 0.3 / (box.max.y - box.min.y);
     const c = box.getCenter(new THREE.Vector3());
     for (const m of out.children) { m.geometry.translate(-c.x, -box.min.y, -c.z); m.geometry.scale(S, S, S); }
