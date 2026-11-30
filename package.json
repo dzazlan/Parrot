@@ -1,0 +1,14 @@
+{
+  "name": "parrot-pal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "My Parrot Pal - a virtual pet sun conure for kids",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=game.js",
+    "dev": "esbuild src/main.js --bundle --format=esm --outfile=game.js --watch --servedir=."
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}
