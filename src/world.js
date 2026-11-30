@@ -80,6 +80,31 @@ export class World {
     scene.add(this.perch);
     this.seeds = seeds;
 
+    // toys on the sand: a ball and a bird bath
+    const bc = document.createElement('canvas'); bc.width = 128; bc.height = 64;
+    const bx = bc.getContext('2d');
+    ['#ff4d6d', '#ffffff', '#3d8bff', '#ffd21f', '#ff4d6d', '#ffffff', '#3d8bff', '#ffd21f'].forEach((c, i) => { bx.fillStyle = c; bx.fillRect(i * 16, 0, 16, 64); });
+    const btex = new THREE.CanvasTexture(bc); btex.colorSpace = THREE.SRGBColorSpace;
+    this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.75, 24, 16), new THREE.MeshStandardMaterial({ map: btex, roughness: 0.5 }));
+    this.ball.position.set(-6, this.groundY(-6, 6.5) + 0.75, 6.5);
+    this.ball.userData.vel = new THREE.Vector3();
+    scene.add(this.ball);
+    this.bath = new THREE.Group();
+    const stone = new THREE.MeshStandardMaterial({ color: '#d9cbb3', roughness: 0.9 });
+    const bowlB = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.5, 0.7, 28, 1, true), new THREE.MeshStandardMaterial({ color: '#c9b79a', roughness: 0.9, side: THREE.DoubleSide }));
+    bowlB.position.y = 0.95;
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.8, 0.8, 16), stone);
+    foot.position.y = 0.4;
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(1.5, 28), stone);
+    bottom.rotation.x = -Math.PI / 2; bottom.position.y = 0.62;
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(1.75, 28), new THREE.MeshStandardMaterial({ color: '#7fd8ff', roughness: 0.1, transparent: true, opacity: 0.85 }));
+    pond.rotation.x = -Math.PI / 2; pond.position.y = 1.05;
+    this.bath.add(foot, bottom, bowlB, pond);
+    const bxp = 6.5, bzp = 6.2;
+    this.bath.position.set(bxp, this.groundY(bxp, bzp) - 0.1, bzp);
+    this.bath.userData.waterY = this.bath.position.y + 1.05;
+    scene.add(this.bath);
+
     // palms
     this.palms = new THREE.Group();
     const palmSpots = [[-19, -20, 1.1, 0.25], [20, -24, 1.3, -0.3], [-32, -30, 1.4, 0.4], [34, -14, 0.9, -0.2], [6, -34, 1.0, 0.15]];
@@ -166,6 +191,12 @@ export class World {
     this.applyVis();
   }
 
+  // height of the sand dome at (x, z)
+  groundY(x, z) {
+    const u = (x * x) / (22 * 22) + ((z + 4) * (z + 4)) / (17.6 * 17.6);
+    return -7.1 + 1.54 * Math.sqrt(Math.max(0, 1 - u));
+  }
+
   setAR(on) {
     this.ar = on;
     for (const o of [this.sky, this.sea, this.lagoon, this.sand, this.perch, this.palms, this.jungle, this.clouds, this.sun, this.moon, this.planet, this.stars]) o.userData.arHidden = on;
@@ -180,6 +211,7 @@ export class World {
     this.planet.visible = !on && !!th.planet;
     this.clouds.visible = !on && !th.planet;
     this.stars.visible = !on;
+    this.ball.visible = !on; this.bath.visible = !on;
   }
 
   setNight(on) { this.nightTarget = on ? 1 : 0; }

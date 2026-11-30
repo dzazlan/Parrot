@@ -1,4 +1,5 @@
 // Text-to-speech in a squeaky parrot voice + optional speech recognition
+import { markBusy } from './audio.js';
 let voiceOn = true;
 let voice = null;
 const synth = window.speechSynthesis;
@@ -38,9 +39,10 @@ export function say(text, { onstart, onend } = {}) {
     synth.cancel();
     const u = new SpeechSynthesisUtterance(spoken);
     if (voice) u.voice = voice;
-    u.pitch = 1.9; u.rate = 1.05; u.volume = 1;
+    u.pitch = 2; u.rate = 1.12; u.volume = 1;
+    markBusy(fallbackMs + 800);
     u.onstart = () => onstart && onstart();
-    u.onend = finish; u.onerror = finish;
+    u.onend = () => { markBusy(600); finish(); }; u.onerror = finish;
     synth.speak(u);
     setTimeout(finish, fallbackMs + 4000); // safety net
     // some browsers never fire onstart

@@ -57,7 +57,11 @@ function cone(r, h, color, { p = [0, 0, 0], rot = [0, 0, 0], outline = 0.05 } = 
 export class CartoonParrot {
   constructor() {
     this.obj = new THREE.Group();
-    const root = this.obj;
+    // rig is offset so the obj origin sits between the feet (turning/flipping pivots there)
+    this.rig = new THREE.Group();
+    this.rig.position.z = -2.4;
+    this.obj.add(this.rig);
+    const root = this.rig;
 
     // body pivots near the hips so the bird can lean, sway and twist
     this.bodyPivot = new THREE.Group();
@@ -170,7 +174,17 @@ export class CartoonParrot {
     this.headHit.userData.part = 'head';
     this.bodyHit.userData.part = 'body';
 
-    this.p = { fold: 1, flap: 0, jaw: 0, yaw: 0, pitch: 0, tilt: 0, neck: 0, body: 0, sway: 0, twist: 0, lift: 0, squash: 0 };
+    this.p = { fold: 1, flap: 0, jaw: 0, yaw: 0, pitch: 0, tilt: 0, neck: 0, body: 0, sway: 0, twist: 0, lift: 0, squash: 0, wingR: 0, wingL: 0, puff: 0, flip: 0 };
+    // autonomous life
+    this.home = new THREE.Vector3(0, 0, 2.4);
+    this.base = this.home.clone();
+    this.facing = 0; this.faceGoal = 0;
+    this.move = null; this.act = null; this.queue = [];
+    this.auto = true; this.pauseUntil = 2;
+    this.onEvent = () => {};
+    this.world = null; this.stats = null;
+    this.groundSince = 0;
+    this.squint = false;
     this.timers = {}; this.durs = {};
     this.sleeping = false; this.speaking = false; this.mood = 1; this.t = 0;
     this.look = { yaw: 18, pitch: 0 }; this.lookUntil = 0;
@@ -207,14 +221,18 @@ export class CartoonParrot {
     const looking = t < this.lookUntil;
     const g = {
       fold: 1, flap: 0, jaw: 0,
-      yaw: looking ? this.look.yaw : this.idle.yaw,
+      yaw: (looking ? this.look.yaw : this.idle.yaw) - this.facing / D,
       pitch: looking ? this.look.pitch : this.idle.pitch,
       tilt: looking ? 0 : this.idle.tilt,
       neck: 0, body: Math.sin(t * 2.2) * 1.2, sway: 0, twist: 0, lift: 0, squash: Math.sin(t * 2.2) * 0.012,
+      wingR: 0, wingL: 0, puff: 0, flip: 0,
     };
+    this.squint = false;
     let fast = 12;
     if (this.mood < 0.35 && !this.sleeping) { g.pitch += 14; g.body += 6; g.tilt *= 0.3; }
-    if (this.sleeping) { g.yaw = 10; g.pitch = 22; g.neck = 6; g.tilt = 14; g.body = 6 + Math.sin(t * 1.3) * 1.5; g.squash = Math.sin(t * 1.3) * 0.03; }
+    this.runAuto(dt, g);
+    if (this.sleeping && !this.move && this.atHome()) { g.yaw = 10; g.pitch = 22; g.neck = 6; g.tilt = 14; g.body = 6 + Math.sin(t * 1.3) * 1.5; g.squash = Math.sin(t * 1.3) * 0.03; }
+    if (T.listen > 0) { g.yaw = 18 - this.facing / D; g.pitch = -6; g.tilt = 24 * Math.sin(Math.min(1, prog('listen') * 6) * Math.PI / 2); g.flip = 0; }
     if (T.tilt > 0) { g.tilt = 28 * Math.sin(prog('tilt') * Math.PI); g.yaw = 18; g.pitch = -5; }
     if (T.pet > 0) { g.tilt = 24; g.pitch = -8; g.yaw = 22; g.jaw = 8; g.body = -4; }
     if (T.ruffle > 0) { g.fold = 0.85; g.flap = Math.sin(t * 40) * 6; g.squash = Math.sin(t * 40) * 0.03; }
@@ -244,29 +262,263 @@ export class CartoonParrot {
     this.blinkT -= dt;
     let open = 1;
     if (this.blinkT < 0) { open = 0.1; if (this.blinkT < -0.13) this.blinkT = 2 + Math.random() * 3.5; }
-    if (this.sleeping) open = 0.08;
+    if (this.sleeping && this.atHome()) open = 0.08;
+    else if (this.squint) open = 0.4;
     else if (T.tickle > 0 || T.pet > 0 || T.dance > 0) open = 0.45;
     this.eyeOpen = lerp(this.eyeOpen, open, Math.min(1, dt * 25));
 
     const k = Math.min(1, dt * fast);
-    for (const key in p) p[key] = lerp(p[key], g[key], key === 'jaw' ? Math.min(1, dt * 30) : k);
+    for (const key in p) p[key] = lerp(p[key], g[key], key === 'jaw' ? Math.min(1, dt * 30) : key === 'flip' ? Math.min(1, dt * 5) : k);
+    // turn smoothly toward faceGoal
+    let df = this.faceGoal - this.facing;
+    while (df > Math.PI) df -= Math.PI * 2; while (df < -Math.PI) df += Math.PI * 2;
+    this.facing += df * Math.min(1, dt * 6);
+    this.updateBall(dt);
     this.apply(t);
   }
 
   apply(t = 0) {
     const p = this.p;
     this.bodyPivot.rotation.set(p.body * D, p.twist * D, p.sway * D);
-    this.bodyPivot.scale.set(1 - p.squash * 0.6, 1 + p.squash, 1 - p.squash * 0.6);
+    const pf = 1 + p.puff;
+    this.bodyPivot.scale.set((1 - p.squash * 0.6) * pf, (1 + p.squash) * (1 + p.puff * 0.6), (1 - p.squash * 0.6) * pf);
     this.headPivot.rotation.set((p.pitch + p.neck) * D, p.yaw * D, -p.tilt * D);
     this.jaw.rotation.x = p.jaw * D;
     for (const w of this.wings) {
       const s = w.userData.side;
-      w.rotation.set(0, 0, s * ((1 - p.fold) * 75 + p.flap) * D);
+      w.rotation.set(0, 0, s * ((1 - p.fold) * 75 + p.flap + (s > 0 ? p.wingR : p.wingL)) * D);
       w.children[0].rotation.x = lerp(0.1, 0.45, p.fold);
     }
     this.tail.rotation.y = Math.sin(t * 1.7) * 0.06 + p.sway * D * 0.6;
     for (const e of this.eyes) { e.scale.y = this.eyeOpen; const show = this.eyeOpen > 0.3; for (let i = 2; i < e.children.length; i++) e.children[i].visible = show; }
-    this.obj.position.y = p.lift;
+    this.obj.position.set(this.base.x, this.base.y + p.lift - 1.7 * p.flip, this.base.z);
+    this.obj.rotation.set(0, this.facing, p.flip * Math.PI);
+  }
+
+  // ---------------- autonomous behaviour ----------------
+  atHome() { return this.base.distanceTo(this.home) < 0.3; }
+  onGround() { return this.base.y < -2; }
+  attention(sec) {
+    this.pauseUntil = Math.max(this.pauseUntil, this.t + sec);
+    if (this.act && !this.act.keep) { this.act = null; }
+    this.queue = [];
+  }
+  setAuto(on) {
+    this.auto = on;
+    this.move = null; this.act = null; this.queue = [];
+    if (!on) { this.base.copy(this.home); this.facing = this.faceGoal = 0; this.p.flip = 0; }
+  }
+  groundY(x, z) { return this.world ? this.world.groundY(x, z) : -5.8; }
+  groundSpot() {
+    for (let i = 0; i < 20; i++) {
+      const x = (Math.random() - 0.5) * 16, z = 3.5 + Math.random() * 5;
+      if (Math.abs(x) < 3.4 && z < 6) continue; // perch stand
+      if (this.world && this.world.bath && Math.hypot(x - this.world.bath.position.x, z - this.world.bath.position.z) < 2.4) continue;
+      return new THREE.Vector3(x, this.groundY(x, z) + 0.7, z);
+    }
+    return new THREE.Vector3(-5, this.groundY(-5, 6) + 0.7, 6);
+  }
+  flyTo(to, { face = 0, done } = {}) {
+    const from = this.base.clone();
+    const dist = from.distanceTo(to);
+    const dir = Math.atan2(to.x - from.x, to.z - from.z);
+    this.move = { type: 'fly', from, to: to.clone(), t: 0, dur: Math.max(1.1, dist / 7), arc: Math.max(1.5, dist * 0.25), face: dir, landFace: face, done };
+    this.onEvent('takeoff');
+  }
+  walkTo(to, { side = false, done } = {}) {
+    const from = this.base.clone();
+    const dist = from.distanceTo(to);
+    if (dist < 0.05) { done && done(); return; }
+    const dir = Math.atan2(to.x - from.x, to.z - from.z);
+    this.move = { type: side ? 'side' : 'walk', from, to: to.clone(), t: 0, dur: dist / (side ? 1.6 : 2.0), face: dir, done };
+  }
+  doAct(dur, fn, { face = null, keep = false } = {}) {
+    this.act = { t: 0, dur, fn, keep };
+    if (face !== null) this.faceGoal = face;
+  }
+  seq(...steps) { this.queue.push(...steps); }
+
+  runAuto(dt, g) {
+    const t = this.t;
+    if (this.move) {
+      const m = this.move; m.t += dt;
+      const k = Math.min(1, m.t / m.dur);
+      if (m.type === 'fly') {
+        const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        this.base.lerpVectors(m.from, m.to, e);
+        this.base.y += Math.sin(k * Math.PI) * m.arc;
+        g.fold = 0.06; g.flap = Math.sin(t * 24) * 42; g.body = 22; g.pitch = -14; g.flip = 0;
+        this.faceGoal = k > 0.88 ? m.landFace : m.face;
+        if (k > 0.82) { g.fold = 0.35; g.flap = Math.sin(t * 24) * 22; g.body = -12; }
+      } else {
+        this.base.lerpVectors(m.from, m.to, k);
+        if (!this.onGround()) this.base.y = this.home.y;
+        else this.base.y = this.groundY(this.base.x, this.base.z) + 0.7;
+        const step = Math.sin(m.t * 13);
+        g.sway = step * 8; g.lift = Math.abs(step) * 0.25; g.fold = 0.95; g.tilt += -step * 6;
+        if (m.type === 'walk') this.faceGoal = m.face; else this.faceGoal = 0;
+      }
+      if (k >= 1) {
+        this.base.copy(m.to); this.move = null;
+        if (m.type === 'fly') { this.onEvent('land'); this.play('hop', 0.3); this.faceGoal = m.landFace; }
+        m.done && m.done();
+      }
+      return;
+    }
+    if (this.act) {
+      const a = this.act; a.t += dt;
+      a.fn(g, a.t, a);
+      if (a.t >= a.dur) this.act = null;
+      return;
+    }
+    if (!this.auto || t < this.pauseUntil) return;
+    if (this.sleeping) {
+      if (!this.atHome()) { this.queue = []; this.flyTo(this.home, { face: 0 }); }
+      return;
+    }
+    if (this.queue.length) { this.queue.shift()(); return; }
+    this.choose();
+  }
+
+  choose() {
+    const st = this.stats || { food: 80, energy: 80, clean: 80 };
+    const W = this.onGround()
+      ? { wait: 1.2, wander: 2.5, peckGround: 1.5, ball: 1.6, bath: st.clean < 95 ? 1.6 : 0.5, toPerch: 1 + (this.t - this.groundSince) / 12 }
+      : { wait: 2.5, preen: 2, stretch: 1.2, scratch: 1, fluff: 1, bob: 1, whistle: 0.8, yawn: st.energy < 50 ? 2 : 0.3, hang: 0.8, walkPerch: 2.4, eatBowl: st.food < 85 ? 1.4 : 0.4, drink: 1, toGround: 1.6, dance: 0.4 };
+    let sum = 0; for (const k in W) sum += W[k];
+    let r = Math.random() * sum, pick = 'wait';
+    for (const k in W) { r -= W[k]; if (r <= 0) { pick = k; break; } }
+    this.start(pick);
+  }
+
+  start(name) {
+    const side = Math.random() < 0.5 ? 1 : -1;
+    const env = (tt, dur, edge = 0.35) => Math.min(1, tt / edge, (dur - tt) / edge);
+    const ev = (a, key, every, name2) => { if (a.t - (a[key] || -9) > every) { a[key] = a.t; this.onEvent(name2); } };
+    const perchX = x => new THREE.Vector3(x, this.home.y, this.home.z);
+    switch (name) {
+      case 'wait': this.doAct(1.5 + Math.random() * 2.5, () => {}); break;
+      case 'preen': this.doAct(3, (g, tt) => {
+        g.yaw = side * 80; g.pitch = 38; g.tilt = -side * 20; g.jaw = Math.abs(Math.sin(tt * 14)) * 14;
+        if (side > 0) g.wingR = 14; else g.wingL = 14;
+        this.squint = true;
+      }, { face: 0 }); break;
+      case 'stretch': this.doAct(1.8, (g, tt) => {
+        const e = env(tt, 1.8, 0.4);
+        if (side > 0) g.wingR = 95 * e; else g.wingL = 95 * e;
+        g.sway = -side * 8 * e; g.pitch = -6; g.squash = -0.04 * e;
+      }, { face: 0 }); this.seq(() => this.doAct(0.4, () => {})); break;
+      case 'scratch': this.doAct(1.6, (g, tt) => {
+        g.tilt = 34 + Math.sin(tt * 34) * 5; g.pitch = 12; g.yaw = 18; this.squint = true;
+        g.lift = 0.05;
+      }, { face: 0 }); break;
+      case 'fluff': this.doAct(1.4, (g, tt) => {
+        const e = env(tt, 1.4, 0.3);
+        g.puff = 0.16 * e; g.flap = Math.sin(tt * 40) * 5 * e; g.fold = 1 - 0.12 * e;
+      }); this.onEvent('ruffle'); break;
+      case 'bob': this.doAct(3, (g, tt) => {
+        g.pitch = Math.sin(tt * 9) * 16; g.body = Math.sin(tt * 9) * 4; g.yaw = 18 - this.facing / D;
+      }, { face: 0 }); this.onEvent('whistle'); break;
+      case 'whistle': this.doAct(1.6, (g, tt) => { g.pitch = -14; g.jaw = 6 + Math.abs(Math.sin(tt * 12)) * 8; g.puff = 0.06; }, { face: 0 }); this.onEvent('whistle'); break;
+      case 'yawn': this.doAct(1.6, (g, tt) => {
+        const e = env(tt, 1.6, 0.5);
+        g.jaw = 34 * e; g.pitch = -18 * e; g.wingR = g.wingL = 12 * e; this.squint = e > 0.5;
+      }, { face: 0 }); break;
+      case 'hang': this.doAct(4.5, (g, tt, a) => {
+        const e = env(tt, 4.5, 0.6);
+        g.flip = e > 0.5 ? 1 : 0; g.sway = Math.sin(tt * 2.5) * 12 * e; g.fold = 0.9; g.jaw = 8;
+        if (!a.gig && tt > 0.8) { a.gig = true; this.onEvent('giggle'); }
+      }, { face: 0 }); break;
+      case 'walkPerch': {
+        let x = (Math.random() - 0.5) * 6.4;
+        if (Math.abs(x - this.base.x) < 1.2) x = -x;
+        this.walkTo(perchX(x), { side: true });
+        break;
+      }
+      case 'eatBowl':
+        this.walkTo(perchX(2.9), { side: true });
+        this.seq(() => this.doAct(3.2, (g, tt, a) => {
+          const peck = Math.max(0, Math.sin(tt * 8));
+          g.yaw = 0; g.pitch = 30 + 32 * peck; g.neck = 10 + 14 * peck; g.body = 10 * peck; g.jaw = 18 * (1 - peck);
+          ev(a, 'c', 0.78, 'crunch');
+        }, { face: Math.PI / 2 }), () => this.doAct(0.5, () => {}, { face: 0 }));
+        break;
+      case 'drink':
+        this.walkTo(perchX(-2.9), { side: true });
+        this.seq(() => this.doAct(3.4, (g, tt, a) => {
+          const c = (tt % 1.7) / 1.7;
+          const dip = c < 0.45;
+          g.yaw = 0; g.pitch = dip ? 55 : -28; g.neck = dip ? 16 : -6; g.body = dip ? 10 : -6; g.jaw = dip ? 10 : 4;
+          if (!dip && !a['s' + Math.floor(tt / 1.7)]) { a['s' + Math.floor(tt / 1.7)] = true; this.onEvent('sip'); }
+        }, { face: -Math.PI / 2 }), () => this.doAct(0.5, () => {}, { face: 0 }));
+        break;
+      case 'dance': this.play('dance', 3.2); this.onEvent('music'); this.doAct(3.2, () => {}); break;
+      case 'toGround': {
+        const to = this.groundSpot();
+        this.flyTo(to, { face: 0.3 * side, done: () => { this.groundSince = this.t; } });
+        break;
+      }
+      case 'toPerch': this.flyTo(perchX((Math.random() - 0.5) * 4), { face: 0 }); break;
+      case 'wander': this.walkTo(this.groundSpot()); this.seq(() => this.doAct(0.6, () => {}, { face: 0.3 * side })); break;
+      case 'peckGround': this.doAct(2.4, (g, tt, a) => {
+        const peck = Math.max(0, Math.sin(tt * 7));
+        g.pitch = 40 + 30 * peck; g.neck = 12 + 12 * peck; g.body = 16 * peck; g.yaw = side * 10;
+      }); break;
+      case 'ball': {
+        const ball = this.world && this.world.ball;
+        if (!ball) { this.start('wander'); break; }
+        const bp = ball.position;
+        const ang = Math.random() * Math.PI * 2;
+        const behind = new THREE.Vector3(bp.x - Math.sin(ang) * 2.2, 0, bp.z - Math.cos(ang) * 2.2);
+        behind.x = THREE.MathUtils.clamp(behind.x, -8, 8); behind.z = THREE.MathUtils.clamp(behind.z, 3.5, 9);
+        behind.y = this.groundY(behind.x, behind.z) + 0.7;
+        this.walkTo(behind);
+        this.seq(() => {
+          const through = new THREE.Vector3(bp.x + Math.sin(ang) * 0.6, 0, bp.z + Math.cos(ang) * 0.6);
+          through.y = this.groundY(through.x, through.z) + 0.7;
+          this.walkTo(through);
+        }, () => this.doAct(0.8, (g) => { g.yaw = 18 - this.facing / D; g.jaw = 12; }, { face: 0.2 }));
+        break;
+      }
+      case 'bath': {
+        const b = this.world && this.world.bath;
+        if (!b) { this.start('wander'); break; }
+        const to = new THREE.Vector3(b.position.x, b.userData.waterY + 0.35, b.position.z);
+        this.flyTo(to, { face: -0.3 });
+        this.seq(() => this.doAct(3.6, (g, tt, a) => {
+          g.twist = Math.sin(tt * 36) * 14; g.fold = 0.4; g.flap = Math.sin(tt * 30) * 30; g.puff = 0.1;
+          g.pitch = 25 + Math.sin(tt * 18) * 15; this.squint = true;
+          ev(a, 'sp', 0.55, 'splash');
+        }), () => {
+          const out = this.groundSpot();
+          this.flyTo(out, { face: 0 });
+        }, () => this.doAct(1.2, (g, tt) => { g.twist = Math.sin(tt * 44) * 16; g.flap = Math.sin(tt * 36) * 20; g.fold = 0.5; }));
+        break;
+      }
+      default: this.doAct(1, () => {});
+    }
+  }
+
+  updateBall(dt) {
+    const ball = this.world && this.world.ball;
+    if (!ball) return;
+    const v = ball.userData.vel;
+    if (this.onGround() && !this.move?.type?.startsWith('fly')) {
+      const dx = ball.position.x - this.base.x, dz = ball.position.z - (this.base.z + 0.4);
+      const d = Math.hypot(dx, dz);
+      if (d < 1.9 && d > 0.01) {
+        const push = (1.9 - d) * 9;
+        v.x += (dx / d) * push * dt * 6; v.z += (dz / d) * push * dt * 6;
+        if (!ball.userData.hitT || this.t - ball.userData.hitT > 0.6) { ball.userData.hitT = this.t; this.onEvent('ball'); }
+      }
+    }
+    ball.position.x += v.x * dt; ball.position.z += v.z * dt;
+    if (ball.position.x < -9 || ball.position.x > 9) { v.x *= -0.7; ball.position.x = THREE.MathUtils.clamp(ball.position.x, -9, 9); }
+    if (ball.position.z < 3.2 || ball.position.z > 9.5) { v.z *= -0.7; ball.position.z = THREE.MathUtils.clamp(ball.position.z, 3.2, 9.5); }
+    if (Math.abs(ball.position.x) < 3 && ball.position.z < 5.4) { v.z = Math.abs(v.z) + 0.5; }
+    const fr = Math.max(0, 1 - dt * 1.3); v.x *= fr; v.z *= fr;
+    ball.position.y = this.groundY(ball.position.x, ball.position.z) + 0.75;
+    ball.rotation.x += v.z * dt / 0.75; ball.rotation.z -= v.x * dt / 0.75;
   }
 
   setAccessory(mesh) {
@@ -279,8 +531,8 @@ export class CartoonParrot {
 
   // A still, real-size copy for AR viewers (meters, feet on the ground)
   exportModel() {
-    const saveLift = this.obj.position.y;
-    this.obj.position.y = 0;
+    const saveLift = this.obj.position.y, saveRot = this.obj.rotation.clone();
+    this.obj.position.y = 0; this.obj.rotation.set(0, 0, 0);
     this.obj.updateMatrixWorld(true);
     const out = new THREE.Group();
     const box = new THREE.Box3();
@@ -302,7 +554,7 @@ export class CartoonParrot {
       out.add(mesh);
       geo.computeBoundingBox(); box.union(geo.boundingBox);
     });
-    this.obj.position.y = saveLift;
+    this.obj.position.y = saveLift; this.obj.rotation.copy(saveRot);
     const S = 0.3 / (box.max.y - box.min.y);
     const c = box.getCenter(new THREE.Vector3());
     for (const m of out.children) { m.geometry.translate(-c.x, -box.min.y, -c.z); m.geometry.scale(S, S, S); }

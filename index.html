@@ -28,6 +28,8 @@ input{font:inherit;user-select:text;-webkit-user-select:text}
 .lvl{margin-left:8px;background:var(--pri);color:#fff;border-radius:10px;padding:1px 8px;font-size:13px;font-weight:700;vertical-align:2px}
 .xpbar{height:7px;background:#eee3ff;border-radius:6px;margin-top:4px;overflow:hidden}
 .xpbar i{display:block;height:100%;background:linear-gradient(90deg,#b07bff,#7a3cff);border-radius:6px;transition:width .4s}
+.ear{position:relative;opacity:.55}.ear.on{opacity:1;background:#caffbf;box-shadow:0 6px 0 rgba(0,0,0,.12),0 0 0 calc(var(--lvl,0)*10px) rgba(72,214,124,.45)}.ear.hearing{background:#48d67c}
+.listencard{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:#fff3a3;border-radius:18px;padding:12px 14px;margin-bottom:8px;box-shadow:0 4px 0 #e6dcc8}.listencard.on{background:#caffbf}.listencard .em{font-size:34px}.listencard b{display:block;font-size:17px}.listencard small{color:#6c5b8f;font-size:14px}
 .coins{margin-left:auto;background:#ffe36b;border-radius:18px;padding:9px 14px;font-weight:800;font-size:19px;box-shadow:var(--sh)}
 .icon{background:var(--card);border-radius:16px;width:46px;height:46px;font-size:22px;box-shadow:var(--sh)}
 #stats{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 74px);display:flex;gap:6px;justify-content:center;padding:0 10px;z-index:5}
@@ -187,6 +189,7 @@ body.ar #dock,body.ar #stats,body.ar #top{display:none}
 <div id="top">
   <div class="who"><span id="petName">Parrot</span><span class="lvl">Lv <b id="lvl">1</b></span><div class="xpbar"><i id="xp"></i></div></div>
   <div class="coins">🪙 <b id="coins">0</b></div>
+  <button id="btnEar" class="icon ear" aria-label="Listening">👂</button>
   <button id="btnSettings" class="icon" aria-label="Settings">⚙️</button>
 </div>
 <div id="stats">

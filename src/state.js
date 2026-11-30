@@ -13,7 +13,7 @@ const DEFAULT = {
   missions: { day: '', list: [], bonus: false },
   streak: 0, lastDone: '',
   best: { catch: 0, simon: 0, quiz: 0, cups: 0 },
-  voice: true, sound: true,
+  voice: true, sound: true, listen: false,
 };
 
 export const STATS = ['food', 'fun', 'energy', 'clean'];

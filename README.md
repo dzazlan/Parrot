@@ -4,7 +4,8 @@ A virtual pet sun conure for kids. It runs in the browser on iPad, iPhone, Andro
 
 ## What your parrot can do
 - **Care:** feed it (mango is its favourite), give it a bubble bath, put it to bed, tickle it and give it head scratches. It has four needs: Food, Fun, Energy and Clean. They slowly go down over time, but it never gets too sad.
-- **Copy-cat talking:** like a real parrot it copies everything you say, out loud in a squeaky parrot voice (type it, tap a quick phrase, or use 🎤 on devices that support it). Otherwise it just squawks, chirps and whistles.
+- **Always listening:** tap 👂 and just talk. The parrot tilts its head to listen, then copies your actual voice back in a squeaky, croaky parrot voice. It works in any language. It also remembers clips and repeats them later by itself. Recordings stay on the device. You can also type and it copies the words.
+- **A real parrot's day:** it walks along the perch, flies down to the sand, pushes its ball around, splashes in the bird bath, eats from its bowl, drinks, preens, stretches its wings, scratches, fluffs up, yawns, bobs its head, whistles and hangs upside down from the perch.
 - **Teaching:** say the same thing 3 times and the parrot remembers it, then says it by itself now and then. Tap 🎵 *Play music* to make it dance.
 - **4 mini-games:** Fruit Catch, Feather Memory (copy the colour pattern), Brainy Quiz (sums, times tables, spelling, counting) and Find the Seed (a shell game).
 - **Daily missions:** 4 new missions every day, with coins, XP, levels and a day streak.
@@ -40,7 +41,8 @@ npm run build
 | `src/games.js` | The four mini-games |
 | `src/world.js` | Island scene, places and hats |
 | `src/state.js` | Saving, needs, levels, daily missions |
-| `src/audio.js` / `src/speech.js` | Sound effects and the talking voice |
+| `src/audio.js` / `src/speech.js` | Sound effects, the parrot voice effect, typed-text voice |
+| `src/ears.js` | Always-listening microphone (detects talking and records it) |
 | `parrot-ar.glb` / `parrot.usdz` | Real-size AR models (Android / iPhone fallback) |
 
 Built with [three.js](https://threejs.org/).

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { USDZExporter } from 'three/examples/jsm/exporters/USDZExporter.js';
-import { sfx, setSound, unlockAudio } from './audio.js';
+import { sfx, setSound, unlockAudio, parrotVoice } from './audio.js';
+import { Ears } from './ears.js';
 import { say, setVoice, micSupported, listen } from './speech.js';
 import { S, STATS, tick, save, add, mood, addXp, xpNeeded, ageDays, emit, ensureMissions, POOL, resetAll } from './state.js';
 import { mimic, tidy, noise, NOISE } from './brain.js';
@@ -27,6 +28,12 @@ const world = new World(scene);
 const target = new THREE.Vector3(0, 3.0, 1.5);
 const camGoal = new THREE.Vector3(), lookGoal = new THREE.Vector3(0, 3.0, 1.5), lookNow = new THREE.Vector3(0, 3.0, 1.5);
 let camInit = false;
+const camOff = new THREE.Vector3(); let tyRel = 3;
+const followPt = new THREE.Vector3(0, 0, 2.4), _fp = new THREE.Vector3();
+function followGoals() {
+  lookGoal.set(followPt.x * 0.85, followPt.y + tyRel, followPt.z - 0.9);
+  camGoal.copy(lookGoal).add(camOff);
+}
 
 function resize() {
   const w = window.innerWidth, hgt = window.innerHeight;
@@ -43,14 +50,17 @@ function resize() {
   const cb = (topPx + hgt - botPx) / 2;
   target.y = 3.75 - (hgt / 2 - cb) * (V / hgt);
   const ang = 22 * Math.PI / 180;
-  camGoal.set(target.x + Math.sin(ang) * d, target.y + d * 0.13, target.z + Math.cos(ang) * d);
-  lookGoal.copy(target);
+  camOff.set(Math.sin(ang) * d, d * 0.13, Math.cos(ang) * d);
+  tyRel = target.y;
+  followGoals();
   if (!camInit) { camInit = true; camera.position.copy(camGoal); lookNow.copy(lookGoal); }
   camera.lookAt(lookNow);
   camera.updateProjectionMatrix();
 }
 function easeCamera(dt) {
-  const k = Math.min(1, dt * 5);
+  if (parrot && !arOn) { _fp.copy(parrot.base); _fp.y -= 4.6 * parrot.p.flip; followPt.lerp(_fp, Math.min(1, dt * 2.2)); }
+  followGoals();
+  const k = Math.min(1, dt * 4);
   camera.position.lerp(camGoal, k); lookNow.lerp(lookGoal, k);
   camera.lookAt(lookNow);
 }
@@ -65,6 +75,27 @@ const clock = new THREE.Clock();
 // ---------------- create the parrot ----------------
 parrot = new CartoonParrot();
 holder.add(parrot.obj);
+parrot.world = world;
+parrot.stats = S;
+parrot.onEvent = name => {
+  switch (name) {
+    case 'takeoff': sfx.flap(); if (Math.random() < 0.4) sfx.squawk(); break;
+    case 'land': sfx.tap(); break;
+    case 'crunch': sfx.crunch(); add('food', 1.5); break;
+    case 'sip': sfx.bubble(); break;
+    case 'splash': {
+      sfx.splash(); add('clean', 3);
+      const q = headScreen(-1.5);
+      for (let i = 0; i < 4; i++) fx('💦', q.x + (Math.random() - 0.5) * 90, q.y, { dx: (Math.random() - 0.5) * 120, dy: -60 - Math.random() * 60, size: 26, dur: 0.9 });
+      break;
+    }
+    case 'giggle': sfx.giggle(); break;
+    case 'whistle': sfx.whistle(); break;
+    case 'music': sfx.win(); break;
+    case 'ruffle': sfx.flap(); break;
+    case 'ball': sfx.pop(); add('fun', 1.5); break;
+  }
+};
 applyLooks();
 parrot.sleeping = S.asleep;
 world.setNight(S.asleep);
@@ -276,6 +307,7 @@ function feed(f, btn) {
     S.coins -= f.cost;
   }
   lastFeed = performance.now();
+  parrot.attention(4);
   const r = btn.getBoundingClientRect();
   const end = headScreen(0);
   const e = h('div', 'fly', f.e);
@@ -310,7 +342,12 @@ function chatLine(who, text) { return h('div', 'msg ' + who, text); }
 function openTalk() {
   if (!needAwake()) return;
   openSheet('talk', `🗣️ Say something to ${esc(S.petName)}`, body => {
-    body.appendChild(h('p', 'note', `${esc(S.petName)} copies everything you say, like a real parrot! 🦜 Say something <b>3 times</b> and ${esc(S.petName)} will remember it.`));
+    const lc = h('button', 'listencard' + (ears.on ? ' on' : ''), ears.on
+      ? `<span class="em">👂</span><span><b>${esc(S.petName)} is listening!</b><small>Just talk out loud — ${esc(S.petName)} copies your voice. Tap to stop.</small></span>`
+      : `<span class="em">🎤</span><span><b>Turn on listening</b><small>Then just talk — ${esc(S.petName)} copies your voice like a real parrot!</small></span>`);
+    lc.onclick = async () => { await toggleEars(); openTalk(); };
+    body.appendChild(lc);
+    body.appendChild(h('p', 'note', `Or type something below. Say the same thing <b>3 times</b> and ${esc(S.petName)} will remember it.`));
     const log = h('div', 'chatlog'); log.id = 'chatlog';
     chatLog.forEach(m => log.appendChild(chatLine(m.who, m.text)));
     const chips = h('div', 'chips');
@@ -369,6 +406,7 @@ function sendTalk(text) {
   const said = tidy(text);
   if (!said) return;
   logChat('kid', esc(said));
+  parrot.attention(3);
   event('talk');
   if (++talkCount % 3 === 0) add('fun', 3);
   const r = mimic(said);
@@ -474,6 +512,7 @@ function startBath() {
   if (!needAwake()) return;
   closeSheet();
   bathing = true; bathProg = 0;
+  parrot.attention(60);
   document.body.classList.add('bathing');
   $('#bathbar i').style.width = '0%';
   emote(noise('bath'), 'bubble'); toast(`🧽 Rub ${esc(S.petName)} with the sponge!`);
@@ -495,6 +534,7 @@ function scrub(x, y) {
 }
 function rinse() {
   bathing = false;
+  parrot.pauseUntil = parrot.t + 4;
   document.body.classList.remove('bathing');
   sfx.splash();
   for (let i = 0; i < 30; i++) fx('💧', innerWidth * 0.2 + Math.random() * innerWidth * 0.6, -30, { dy: innerHeight * 0.7, dur: 1 + Math.random() * 0.5, delay: Math.random() * 0.6, size: 24 });
@@ -508,7 +548,7 @@ function rinse() {
     }, 1500);
   }, 900);
 }
-$('#bathdone').onclick = () => { bathing = false; document.body.classList.remove('bathing'); };
+$('#bathdone').onclick = () => { bathing = false; parrot.pauseUntil = parrot.t + 1; document.body.classList.remove('bathing'); };
 
 // ---------------- SLEEP ----------------
 function toggleSleep() {
@@ -640,6 +680,7 @@ function openSettings() {
     body.append(
       mk('🗣️ Parrot voice', S.voice, () => { S.voice = !S.voice; setVoice(S.voice); save(); }),
       mk('🔊 Sound effects', S.sound, () => { S.sound = !S.sound; setSound(S.sound); save(); }),
+      mk('👂 Always listening (microphone)', ears.on, () => { toggleEars(); }),
     );
     const rn = h('button', 'toggle', `✏️ Rename ${esc(S.petName)}<span>›</span>`);
     rn.onclick = () => { closeSheet(); showWelcome(true); };
@@ -651,7 +692,7 @@ function openSettings() {
     let armed = false;
     rs.onclick = () => {
       if (!armed) { armed = true; rs.innerHTML = '⚠️ Tap again to erase everything<span>!</span>'; return; }
-      resetAll(); location.reload();
+      resetAll(); try { indexedDB.deleteDatabase('parrotPalClips'); } catch (e) {} location.reload();
     };
     body.appendChild(rs);
   });
@@ -693,6 +734,7 @@ function startGame(test) {
   setSound(S.sound); setVoice(S.voice && !test);
   $('#loading').classList.add('hidden');
   renderHud(); renderMissionsBadge();
+  if (S.listen && !test) toggleEars(true);
   if (!S.petName && !test) { showWelcome(false); return; }
   if (test && !S.petName) { S.petName = 'Sunny'; }
   if (!S.asleep && !test) {
@@ -712,6 +754,7 @@ $('#btnMissions').onclick = openMissions;
 $('#btnShop').onclick = () => openShop('colors');
 $('#btnSettings').onclick = openSettings;
 $('#btnAR').onclick = openAR;
+$('#btnEar').onclick = () => toggleEars();
 for (const k of STATS) $(`#st-${k}`).onclick = () => { sfx.tap(); emote(feeling()); };
 
 // ---------------- pointer on the 3D parrot ----------------
@@ -739,6 +782,7 @@ canvas.addEventListener('pointerdown', e => {
   const now = performance.now();
   if (now - lastTickle < 500) return;
   lastTickle = now;
+  parrot.attention(3);
   if (hit.object.userData.part === 'head') {
     parrot.play('pet', 1.3); sfx.chirp();
     hearts(3);
@@ -792,11 +836,12 @@ function loop() {
   if (parrot && !params.has('test')) {
     idleTalk -= dt;
     if (idleTalk <= 0) {
-      idleTalk = 35 + Math.random() * 35;
+      idleTalk = 25 + Math.random() * 30;
       const busy = !$('#game').classList.contains('hidden') || !$('#welcome').classList.contains('hidden') || speakingNow || bathing;
       if (!busy && !parrot.sleeping) {
         const low = STATS.filter(k => S[k] < 30);
-        if (low.length) emote(feeling());
+        if (clips.length && Math.random() < 0.45) replayClip();
+        else if (low.length) emote(feeling());
         else if (S.words.length && Math.random() < 0.7) { const w = pick(S.words); speak(esc(mimic(w).text), { log: false }); parrot.play('hop', 0.5); }
         else { parrot.play(pick(['hop', 'tilt', 'ruffle']), 0.8); emote(noise('happy'), pick(['squawk', 'chirp'])); }
       }
@@ -823,7 +868,8 @@ function runTest() {
   if (q === 'mini') startMini(params.get('g'));
   if (q === 'welcome') showWelcome(false);
   if (q === 'ar') startMagicCam();
-  setTimeout(() => { window.INFO = { cam: camera.position.toArray(), look: lookNow.toArray(), goal: camGoal.toArray(), tgt: target.toArray() }; window.DONE = true; }, 2500);
+  if (q === 'act') { parrot.auto = true; parrot.pauseUntil = 0; const seq = params.get('a').split(','); parrot.start(seq[0]); for (const n of seq.slice(1)) parrot.seq(() => parrot.start(n)); }
+  setTimeout(() => { window.INFO = { base: parrot.base.toArray(), act: !!parrot.act, move: parrot.move && parrot.move.type, cam: camera.position.toArray(), look: lookNow.toArray(), goal: camGoal.toArray(), tgt: target.toArray() }; window.DONE = true; }, +(params.get('wait') || 2500));
 }
 
 // ---------------- AR: magic camera + place-in-room ----------------
@@ -857,6 +903,7 @@ async function startMagicCam() {
   vid.style.transform = arFacing === 'user' ? 'scaleX(-1)' : '';
   try { await vid.play(); } catch (e) {}
   arOn = true;
+  parrot.setAuto(false);
   document.body.classList.add('ar');
   world.setAR(true);
   if (S.asleep) wake(true);
@@ -866,6 +913,7 @@ async function startMagicCam() {
 }
 function stopMagicCam() {
   arOn = false;
+  parrot.setAuto(true);
   document.body.classList.remove('ar');
   world.setAR(false);
   holder.position.set(0, 0, 0); holder.scale.setScalar(1);
@@ -1002,4 +1050,97 @@ async function startRoomAR() {
     return;
   }
   toast('Room AR needs an iPhone, iPad or Android phone. Try Magic Camera! ✨');
+}
+
+
+// ---------------- Always-listening ears + voice copying ----------------
+const ears = new Ears({
+  onStart: () => {
+    if (!parrot || S.asleep || gameOpen()) return;
+    parrot.attention(5);
+    parrot.play('listen', 3);
+    $('#btnEar').classList.add('hearing');
+  },
+  onClip: (data, sr) => heardClip(data, sr),
+  onLevel: rms => { const b = $('#btnEar'); b.style.setProperty('--lvl', Math.min(1, rms * 12).toFixed(2)); },
+});
+function gameOpen() { return !$('#game').classList.contains('hidden') || !$('#welcome').classList.contains('hidden') || !$('#loading').classList.contains('hidden'); }
+
+async function toggleEars(forceOn) {
+  const b = $('#btnEar');
+  if (ears.on && !forceOn) {
+    ears.stop(); S.listen = false; save();
+    b.classList.remove('on', 'hearing');
+    toast('👂 Listening is off');
+    return;
+  }
+  if (ears.on) return;
+  unlockAudio();
+  const ok = await ears.start();
+  if (!ok) { S.listen = false; save(); toast('🎤 Microphone not allowed. Ask a grown-up to allow it in the browser settings.'); return; }
+  S.listen = true; save();
+  b.classList.add('on');
+  if (!forceOn) { toast(`👂 ${esc(S.petName)} is listening! Say something!`); parrot.play('listen', 2); }
+}
+
+let jawTimer = null;
+function talkJaw(sec) {
+  parrot.speaking = true;
+  bubble.innerHTML = '🔊 ♪ ~ ♪';
+  bubble.classList.add('show');
+  bubbleUntil = performance.now() + sec * 1000 + 400;
+  clearTimeout(jawTimer);
+  jawTimer = setTimeout(() => { parrot.speaking = false; }, sec * 1000);
+}
+
+function heardClip(data, sr) {
+  $('#btnEar').classList.remove('hearing');
+  if (!parrot || gameOpen() || bathing) return;
+  if (S.asleep) { parrot.play('ruffle', 0.6); emote('💤 Zzz...', 'snore'); return; }
+  parrot.attention(4);
+  // keep at most 3 seconds
+  if (data.length > sr * 3) data = data.slice(0, sr * 3);
+  const twice = Math.random() < 0.35 && data.length / sr < 1.8;
+  setTimeout(() => {
+    const d = parrotVoice(data, sr);
+    talkJaw(d);
+    parrot.play(pick(['hop', 'tilt', 'ruffle']), 0.6);
+    if (twice) setTimeout(() => { const d2 = parrotVoice(data, sr); talkJaw(d2); }, d * 1000 + 250);
+  }, 300);
+  rememberClip(data, sr);
+  event('talk');
+  if (++talkCount % 3 === 0) add('fun', 3);
+  renderHud();
+}
+
+// remembered voice clips (kept on this device only)
+let clips = [];
+let clipSeq = 0;
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('parrotPalClips', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('clips', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+function rememberClip(data, sr) {
+  const c = { id: clipSeq++ % 8, data, sr, t: Date.now() };
+  clips = clips.filter(x => x.id !== c.id); clips.push(c);
+  idb().then(db => db.transaction('clips', 'readwrite').objectStore('clips').put(c)).catch(() => {});
+}
+idb().then(db => {
+  const q = db.transaction('clips').objectStore('clips').getAll();
+  q.onsuccess = () => { clips = (q.result || []).sort((a, b) => a.t - b.t); clipSeq = clips.length ? Math.max(...clips.map(c => c.id)) + 1 : 0; };
+}).catch(() => {});
+let replays = 0;
+function replayClip() {
+  const c = pick(clips);
+  if (!c) return;
+  parrot.attention(3);
+  parrot.play('hop', 0.5);
+  setTimeout(() => {
+    const d = parrotVoice(c.data, c.sr);
+    talkJaw(d);
+    if (++replays === 1) { toast(`🦜 ${esc(S.petName)} remembered something you said!`); event('teach'); }
+  }, 250);
 }
